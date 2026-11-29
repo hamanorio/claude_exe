@@ -35,6 +35,8 @@
                                                      (例: hf:kenrouse/whisper-large-v3-turbo-medical-ja)
   openai:gpt-transcribe / openai:gpt-4o-transcribe   … OpenAIの音声認識API(音声が外部に送られる。
                                                      環境変数 OPENAI_API_KEY が必要。テスト用の録音のみ)
+  amivoice / amivoice:-a-general                    … AmiVoice API(初期は 会話_医療 -a-medical。
+                                                     環境変数 AMIVOICE_API_KEY が必要。ログ保存なしで送る)
 """
 
 import argparse
@@ -90,6 +92,11 @@ def transcribe(engine: str, audio_path: str, hint: str) -> str:
             condition_on_previous_text=False,
         )
         return result["text"]
+    if engine == "amivoice" or engine.startswith("amivoice:"):
+        import amivoice_asr
+
+        name = engine.split(":", 1)[1] if ":" in engine else amivoice_asr.DEFAULT_ENGINE
+        return amivoice_asr.transcribe(audio_path, engine=name)["text"]
     if engine.startswith("openai:"):
         import openai_asr
 

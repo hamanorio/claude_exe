@@ -446,6 +446,7 @@ def release_mlx_whisper() -> None:
 
 
 OPENAI_ASR_ENGINE = "OpenAI API(gpt-transcribe)"
+AMIVOICE_ENGINE = "AmiVoice API"
 
 
 def transcribe_openai_api(audio_path: str, medical_terms: str, model: str, api_key: str) -> dict:
@@ -459,10 +460,17 @@ def transcribe_openai_api(audio_path: str, medical_terms: str, model: str, api_k
     return {"text": text, "segments": openai_asr.to_segments(text, duration)}
 
 
-def transcribe(audio_path: str, medical_terms: str, model_size: str, engine: str = "openai-whisper", api_key: str = ""):
+def transcribe(
+    audio_path: str, medical_terms: str, model_size: str, engine: str = "openai-whisper", api_key: str = "", nolog: bool = True
+):
     initial_prompt = f"これは医師と患者の診察会話です。次のような医学用語が含まれます: {medical_terms}"
     if engine == OPENAI_ASR_ENGINE:
         return transcribe_openai_api(audio_path, medical_terms, model_size, api_key)
+    if engine == AMIVOICE_ENGINE:
+        import amivoice_asr
+
+        # model_size にAmiVoiceのエンジン名(-a-medical 等)が入っている
+        return amivoice_asr.transcribe(audio_path, engine=model_size, api_key=api_key, nolog=nolog)
     if engine == "kotoba-whisper(日本語特化)":
         return transcribe_kotoba(audio_path, model_size)
     if engine == "mlx-whisper":
@@ -1420,17 +1428,40 @@ with st.sidebar:
     st.header("設定")
     whisper_engine = st.radio(
         "音声認識エンジン",
-        ["openai-whisper", "mlx-whisper", "kotoba-whisper(日本語特化)", OPENAI_ASR_ENGINE],
-        # 初期選択は gpt-transcribe(試した録音でWhisperより誤りが少なかったため)。
-        # 音声がOpenAIに送られるので、実在する患者の録音では mlx-whisper 等のローカルに切り替えること
-        index=3,
+        ["openai-whisper", "mlx-whisper", "kotoba-whisper(日本語特化)", OPENAI_ASR_ENGINE, AMIVOICE_ENGINE],
+        # 初期選択は AmiVoice(会話_医療)。医学用語の認識がWhisperより大幅に良く(8録音で189/204 vs 162/204)、
+        # 区間ごとの時刻・信頼度が返り、国内サーバー・ログ保存なしで送れるため。
+        # 用語の認識だけなら gpt-transcribe が最も良かった(199/204)が、時刻が概算で音声がOpenAIに送られる
+        index=4,
         help="Mac(Apple Silicon)では mlx-whisper の方が大幅に速く動きます。"
         "kotoba-whisper は日本語の音声で学習し直したモデルで、日本語の誤変換が減る可能性があります"
         "(要 `pip install transformers torch`)。同じ音声で切り替えて①を実行すると比較できます。"
-        "gpt-transcribe は音声をOpenAIのサーバーに送ります(テスト用の録音のみに使ってください)。",
+        "gpt-transcribe は音声をOpenAIのサーバーに送ります(テスト用の録音のみに使ってください)。"
+        "AmiVoice は音声をアドバンスト・メディア(国内)のサーバーに送ります。",
     )
     asr_api_key = ""
-    if whisper_engine == OPENAI_ASR_ENGINE:
+    amivoice_nolog = True
+    if whisper_engine == AMIVOICE_ENGINE:
+        import amivoice_asr
+
+        model_size = st.selectbox(
+            "AmiVoiceのエンジン",
+            list(amivoice_asr.ENGINES),
+            format_func=lambda e: f"{amivoice_asr.ENGINES[e]}({e})",
+            help="会話_医療 は医療の会話向け、会話_汎用 は一般の会話向けです。",
+        )
+        asr_api_key = st.text_input(
+            "AmiVoice APIキー",
+            type="password",
+            help="空欄なら環境変数 AMIVOICE_API_KEY を使います。",
+        )
+        amivoice_nolog = st.checkbox(
+            "ログ保存なしで送る",
+            value=True,
+            help="オンにすると、送った音声と結果がAmiVoice側に保存されません(料金が異なる場合があります)。",
+        )
+        st.warning("音声がAmiVoiceのサーバーに送られます。実在する患者の録音に使う前に、契約・同意の扱いを確認してください。")
+    elif whisper_engine == OPENAI_ASR_ENGINE:
         model_size = st.selectbox("OpenAIの音声認識モデル", ["gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"])
         asr_api_key = st.text_input(
             "OpenAI APIキー(文字起こし用)",
@@ -1560,7 +1591,13 @@ if uploaded_file:
         unload_all_ollama()
         with st.spinner(f"{whisper_engine}で文字起こし中...(初回はモデルのダウンロードに時間がかかります)"):
             st.session_state.result = transcribe(
-                audio_path, medical_terms, model_size, whisper_engine, asr_api_key or api_key
+                audio_path,
+                medical_terms,
+                model_size,
+                whisper_engine,
+                # AmiVoiceのときにOpenAIのキーを送ってしまわないよう、LLM用のキーで補うのはOpenAIのときだけ
+                asr_api_key if whisper_engine == AMIVOICE_ENGINE else (asr_api_key or api_key),
+                amivoice_nolog,
             )
         # 確認記録はこの文字起こし1回につき1ファイル(ファイル名に録音の名前は使わない)
         st.session_state.review_session = review_log.new_session_id(review_log.audio_id(uploaded_file.getvalue()))
