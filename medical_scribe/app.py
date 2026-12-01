@@ -1109,6 +1109,7 @@ DEFAULT_SOUND_TERMS = """診察 問診 触診 聴診 視診 打診 皮膚 発汗
 # 同じフォルダの sound_match.py を、どこから起動しても読み込めるようにする
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ddx_agents  # noqa: E402
+import dolphin_link  # noqa: E402
 import review_log  # noqa: E402
 import sound_match  # noqa: E402
 from sound_match import (  # noqa: E402
@@ -1423,6 +1424,14 @@ def show_triage(history, llm_backend, api_key, local_model_path, backend_ready):
 
 st.title("🩺 診察音声 → カルテ下書き プロトタイプ")
 st.caption("AIの出力をそのまま信じず、怪しい箇所は音声に戻って確認する、という設計の検証用プロトタイプです。")
+
+# Dolphin のカルテ画面から「診察音声からSOAP」で開かれたときは ?pid=<患者ID> が付いている
+dolphin_pid = st.query_params.get("pid", "")
+if dolphin_pid and not dolphin_link.valid_pid(dolphin_pid):
+    st.error(f"URL の患者IDの形式が正しくありません: {dolphin_pid}")
+    dolphin_pid = ""
+if dolphin_pid:
+    st.info(f"🏥 Dolphin の患者 {dolphin_pid} のカルテから開きました。⑦で作った下書きを、この患者のカルテに送れます。")
 
 with st.sidebar:
     st.header("設定")
@@ -2159,6 +2168,40 @@ if uploaded_file:
                     file_name="karte_draft.txt",
                     mime="text/plain",
                 )
+
+                if dolphin_pid:
+                    # Dolphin のカルテに入れるのは、LLM(②〜⑤)が Mac の中で動いたものに限る。
+                    # 音声認識は AmiVoice(国内・ログ保存なし)までは許可し、OpenAI に送ったものは不可。
+                    used_asr = st.session_state.get("review_asr", {}).get("engine", whisper_engine)
+                    blocked = []
+                    if used_asr == OPENAI_ASR_ENGINE:
+                        blocked.append("音声認識に OpenAI API を使った")
+                    if llm_backend == "OpenAI API (GPT-4o)":
+                        blocked.append("②〜⑤の LLM に OpenAI API を使っている")
+                    if blocked:
+                        st.warning(
+                            "この下書きは Dolphin に送れません(" + "、".join(blocked) + "ため)。"
+                            "実在の患者のカルテには、ローカルの LLM と AmiVoice またはローカルの音声認識で作った下書きだけを送ります。"
+                        )
+                    elif not dolphin_link.is_configured():
+                        st.warning(
+                            "Dolphin に送るには、環境変数 DOLPHIN_PASSWORD(Dolphin のログインパスワード)を設定して"
+                            "このアプリを起動し直してください。"
+                        )
+                    elif st.button(f"🏥 Dolphin(患者 {dolphin_pid})に送る", type="primary"):
+                        try:
+                            dolphin_link.send_soap_draft(dolphin_pid, draft)
+                            st.success(
+                                "Dolphin に送りました。カルテ画面で「SOAP下書きを取り込む」を押すと、SOA 欄に追記されます。"
+                                "(取り込む前にもう一度送ると、新しい下書きに置き換わります)"
+                            )
+                        except RuntimeError as e:
+                            st.error(str(e))
+                else:
+                    st.caption(
+                        "🏥 Dolphin に送るボタンは、Dolphin のカルテ画面の「診察音声からSOAP」から"
+                        "このアプリを開いたとき(URL に ?pid=患者ID が付いているとき)に表示されます。"
+                    )
 
                 st.divider()
                 st.subheader("⑧ 鑑別診断の参考")
