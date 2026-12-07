@@ -96,9 +96,19 @@ def main() -> None:
     check("痛みの共通リストも出す", [x["complaint"] for x in monshin.checklists(c4)], ["腹痛", "痛み(共通)"], failures)
     check("痛む場所の皮膚を未確認として指示文に入れる", "痛む場所の皮膚" in monshin.next_step_prompt(c4), True, failures)
 
+    # まだ聞いていない基本の確認は、LLMの提案とは別にプログラムで足す(リストごとに1つ、合わせて2つまで)
+    monshin.add_exchange(c4, "どんな痛みですか", "ピリピリします")
+    added = monshin.basic_check_questions(c4, [{"text": "おなかのどこが痛みますか"}])
+    check("LLMが聞こうとしている項目は足さず、次の未確認を足す", [q["text"] for q in added],
+          ["痛む場所は、始まったときから変わりましたか", "痛む場所の皮膚に、発疹や水ぶくれ、赤みはありますか"], failures)
+    good_c4 = "鑑別: 尿管結石(高)\n見逃し注意: なし\n質問: 尿の色は赤くないですか｜尿管結石"
+    llm, calls = fake([good_c4])
+    r = monshin.suggest_next(c4, llm)
+    check("提案の質問に基本の確認を足す", [q.get("basic", False) for q in r["questions"]], [False, True, True], failures)
+
     for f in failures:
         print("NG", f)
-    print(f"{23 - len(failures)}/23 件OK")
+    print(f"{25 - len(failures)}/25 件OK")
     sys.exit(1 if failures else 0)
 
 
