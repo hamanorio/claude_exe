@@ -9,6 +9,8 @@ NEJM形式の症例データ(JSON: [{"病歴": ..., "最終診断": ..., "鑑別
 全出力を CSV に保存し、医師が「要目視」の行を確認する前提です。
 
 使い方:
+  --data を省略すると、同じフォルダの NEJM_dataset8.json(構造化したNEJM症例15件)を使います。
+    python3 eval_ddx.py --models gpt-oss:20b --num-predict 8192 --num-ctx 16384 --n 15 --out result.csv
   python3 eval_ddx.py --data NEJM_dataset6.json --train 学習に使ったデータ.json \
       --models swallow-8b-nejm swallow-8b --n 20 --out result.csv
 
@@ -280,12 +282,16 @@ def is_match(gold: str, predicted: str) -> bool:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", required=True, help="評価に使う症例JSON")
+    ap.add_argument(
+        "--data",
+        default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "NEJM_dataset8.json"),
+        help="評価に使う症例JSON(省略時は同じフォルダの NEJM_dataset8.json: 構造化したNEJM症例15件)",
+    )
     ap.add_argument("--train", nargs="*", default=[], help="学習に使ったJSON(同じ病歴の症例を除外する)")
     ap.add_argument("--models", nargs="+", required=True, help="比較するOllamaのモデル名")
     ap.add_argument("--n", type=int, default=20, help="評価する症例数")
     ap.add_argument("--seed", type=int, default=0, help="症例の選び方(同じ値なら同じ症例)")
-    ap.add_argument("--max-chars", type=int, default=3000, help="これより長い病歴は除外(16GBのMacで遅くなりすぎないように)")
+    ap.add_argument("--max-chars", type=int, default=4000, help="これより長い病歴は除外(16GBのMacで遅くなりすぎないように。NEJM_dataset8 は最長3,300字程度)")
     ap.add_argument("--num-ctx", type=int, default=8192, help="長い症例(NEJMの症例記録など)を使うときは16384などに増やす")
     ap.add_argument(
         "--num-predict",
